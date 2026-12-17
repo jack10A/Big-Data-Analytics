@@ -1,77 +1,108 @@
-# Small MapReduce word counter
+# MapReduce word count — Hadoop Streaming
 
-**Name:** Jack Ashraf  
+**Name:** Jack Ashraf
 **Student ID:** 231006166
 
-Run with Python 3. No packages to install, no Hadoop, and no Spark.
+A word-count job written the way Hadoop actually runs one: a mapper that reads
+one split from stdin and writes `word<TAB>1`, and a reducer that reads the
+shuffled records already sorted by word and writes `word<TAB>total`. The same
+two files run under Hadoop Streaming and, through a local runner, on a laptop
+with no Hadoop installed.
 
-```powershell
-python mapreduce.py
+## What MapReduce does here
+
+1. **Split.** Hadoop cuts the input into splits, one per file by default. Each
+   split is handed to one mapper task, which is why five books give five maps.
+2. **Map.** `hadoop/mapper.py` reads lines from stdin and emits one record per
+   word: `pride<TAB>1`. It holds nothing in memory between lines, so a mapper
+   can walk a split bigger than the RAM on one machine.
+3. **Shuffle and sort.** Hadoop sorts every mapper's output by key and merges
+   those sorted runs, so all records for one word reach the same reducer,
+   together and in order. This is the step people forget, and it is the reason
+   the reducer can be a single pass with two variables.
+4. **Reduce.** `hadoop/reducer.py` keeps `current` word and `total` count. When
+   the key changes it writes the finished word and starts again. No dictionary
+   of all words, so memory does not grow with the vocabulary.
+
+## Layout
+
+```
+hadoop/mapper.py      map stage, stdin -> stdout
+hadoop/reducer.py     reduce stage, sorted stdin -> stdout
+run_local.py          runs both scripts as separate processes, does the shuffle
+data/books/           five public-domain books, 3.77 MB total
+results/wordcount.tsv the job's output, 24,251 lines
+results/timings.json  the timings below
 ```
 
-Or choose the folders:
+The earlier small exercise is still in the repo, untouched: `mapreduce.py`
+(threaded mappers, two reducers, hash partitioning), `gui.py`, `run_gui.bat`,
+`MapReduce_Discussion.ipynb`, and the five 350-byte books in
+`datasets/text-files/` with their `expected_word_count.txt`.
 
-```powershell
-python mapreduce.py input output
+## Run it with Hadoop
+
+```bash
+hadoop jar $HADOOP_HOME/share/hadoop/tools/lib/hadoop-streaming-3.3.6.jar \
+  -files hadoop/mapper.py,hadoop/reducer.py \
+  -mapper "python3 mapper.py" \
+  -reducer "python3 reducer.py" \
+  -input data/books \
+  -output output/wordcount
 ```
 
-The five original text files are included in `input/`. The program produces
-`output/reducer_0.txt` and `output/reducer_1.txt`, with one `word<TAB>count`
-per line. Each output is alphabetically sorted. Running again overwrites these
-two output files.
+The result is one `part-00000` file per reducer inside `output/wordcount`.
 
-## How to explain it in the discussion
+## Run it without Hadoop
 
-1. **Split:** each `.txt` file directly inside the input folder is one split.
-2. **Map:** one thread per split emits `(word, 1)` for every word. All threads
-   start before the program waits for them. Words are lowercase English letter
-   sequences; punctuation and numbers are separators.
-3. **Combine:** each mapper uses its own dictionary to calculate local subtotals.
-   For example, three occurrences of `data` become `(data, 3)`.
-4. **Partition:** add the character codes in the word and take the remainder
-   after division by 2. This chooses reducer 0 or 1. The same word always goes
-   to the same reducer, including when it comes from different files.
-5. **Shuffle and sort:** collect each reducer's pairs from every mapper, sort
-   them by word, then explicitly group their counts into lists.
-6. **Reduce:** loop over each word's list of counts, add them, and write the
-   total to that reducer's output file.
-
-Example with two input splits:
-
-```text
-Split A: Data data big
-Split B: Big data
-
-Map A: (data, 1), (data, 1), (big, 1)
-Map B: (big, 1), (data, 1)
-
-Combine A: (data, 2), (big, 1)
-Combine B: (big, 1), (data, 1)
-
-Partition: data -> reducer 0; big -> reducer 0
-Shuffle and sort: big -> [1, 1]; data -> [2, 1]
-Reduce: big -> 2; data -> 3
+```bash
+python3 run_local.py            # data/books -> results/
+python3 run_local.py mydata out # any folder of .txt files
 ```
 
-Both example words happen to choose reducer 0. Reducer 1 still gets its own
-output file, even when its partition is empty. For comparison, `a` chooses
-reducer 1.
+`run_local.py` starts one mapper process per file, concatenates their output,
+sorts it by key, and pipes that into one reducer process. That is the shuffle
+Hadoop performs, written out in Python, so the local run exercises the exact
+scripts the cluster would run. It prints the time for each stage.
 
-The grouping and counting are written explicitly in `combine`,
-`shuffle_and_sort`, and `reduce_words`. Python's sort only orders pairs; it
-does not count or group them. Reducers run sequentially; the assignment's
-mapper concurrency is implemented with threads. Threads allow concurrent file
-reading, but Python's GIL limits parallel execution of CPU work. Intermediate
-results stay in memory, which is suitable for this small educational dataset.
+## Results
 
-## Dataset
+5 splits, 3.77 MB, 670,409 emitted pairs, 24,251 distinct words:
 
-Source: [Big-Data-Analytics text dataset](https://github.com/dr-ahmed-said/Big-Data-Analytics/tree/main/datasets/text-files).
-The original dataset instructions and expected counts are in `reference/`,
-outside the input folder so the reference answer is never counted as input.
+| Stage | Time |
+|---|---|
+| map (5 processes) | 0.220 s |
+| shuffle + sort | 0.149 s |
+| reduce | 0.154 s |
+| **total** | **0.570 s** |
 
-**Reference discrepancy:** the repository's supplied `expected_word_count.txt`
-does not match its five books. The actual books contain **235 words and 182
-unique words**; the supplied reference totals 225 words. For example, `data`
-appears twice but the reference lists 1, and `analysis` appears twice but is
-missing from the reference. The original reference is preserved unchanged.
+Most frequent words:
+
+| Word | Count |
+|---|---|
+| the | 37,276 |
+| and | 21,274 |
+| of | 19,913 |
+| to | 17,443 |
+| a | 13,830 |
+| i | 12,127 |
+| in | 11,736 |
+
+What the numbers mean: 3.77 MB of text produced 670,409 word records, which the
+shuffle collapsed to 24,251 distinct words. The top of the list is function
+words, as expected for English prose — they say nothing about the books, which
+is why stop-word filtering exists in a real analysis. Map is the largest share
+of the time because it touches every byte; reduce is smaller because it touches
+670,409 records that are already sorted, and it keeps only two variables.
+
+These timings are from the local runner on one machine, not from a cluster. The
+mapper and reducer are the Hadoop Streaming contract, and the command above is
+what runs them on a cluster; the local numbers show the shape of the work (map
+dominates, shuffle and reduce are cheaper), not Hadoop's speed.
+
+## Note on the original sample
+
+One honest note carried over from the earlier version: the supplied
+`expected_word_count.txt` does not match its five books. The books contain 235
+words and 182 unique words, while the reference totals 225, and `data` and
+`analysis` disagree with it. The reference file is preserved unchanged.
