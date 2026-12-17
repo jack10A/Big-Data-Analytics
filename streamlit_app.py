@@ -57,6 +57,15 @@ st.markdown(
 )
 
 
+def size_text(n: int) -> str:
+    """Bytes in the unit that reads best: KB below a tenth of a megabyte."""
+    return f"{n / 1e6:.2f} MB" if n >= 100_000 else f"{n / 1000:.1f} KB"
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n:,} {word}" if n == 1 else f"{n:,} {word}s"
+
+
 def run_job(splits: list[tuple[str, bytes]]) -> dict:
     """Run the same mapper and reducer the Hadoop job runs, with the shuffle between."""
     started_all = time.perf_counter()
@@ -127,15 +136,16 @@ with st.sidebar:
     if source == "Bundled books":
         books = sorted(BOOKS.glob("*.txt"))
         st.markdown(
-            f'<p class="note">Five public-domain books, {sum(b.stat().st_size for b in books)/1e6:.2f} MB '
-            "total. One book is one split.</p>", unsafe_allow_html=True)
+            f'<p class="note">Five public-domain books, '
+            f'{size_text(sum(b.stat().st_size for b in books))} total. One book is one split.</p>',
+            unsafe_allow_html=True)
         splits = [(b.name, b.read_bytes()) for b in books]
     else:
         uploads = st.file_uploader("Upload one or more .txt files", type=["txt"], accept_multiple_files=True)
         if uploads:
             splits = [(u.name, u.getvalue()) for u in uploads]
-            st.markdown(f'<p class="note">{len(splits)} file(s), '
-                        f'{sum(len(d) for _, d in splits)/1e6:.2f} MB.</p>', unsafe_allow_html=True)
+            st.markdown(f'<p class="note">{plural(len(splits), "file")}, '
+                        f'{size_text(sum(len(d) for _, d in splits))}.</p>', unsafe_allow_html=True)
         else:
             st.markdown('<p class="note">Nothing uploaded yet. The job will not run until there is input.</p>',
                         unsafe_allow_html=True)
@@ -157,7 +167,7 @@ counts = result["counts"]
 
 headline = st.columns(4)
 for col, (label, value, foot) in zip(headline, [
-    ("Splits", f"{len(result['splits']):,}", f"{result['input_bytes']/1e6:.2f} MB of text"),
+    ("Splits", f"{len(result['splits']):,}", f"{size_text(result['input_bytes'])} of text"),
     ("Emitted pairs", f"{result['pairs']:,}", "one per word occurrence"),
     ("Distinct words", f"{result['distinct']:,}", "after the shuffle"),
     ("Total time", f"{result['total_seconds']:.3f} s", "all three stages"),
@@ -172,7 +182,7 @@ st.subheader("The pipeline, stage by stage")
 steps = st.columns(4)
 stage_info = [
     ("Step 1", "Split", "Each file is one split and goes to its own mapper task, so five books are five maps.",
-     f"<b>{len(result['splits'])}</b> splits"),
+     f"<b>{plural(len(result['splits']), 'split')}</b>"),
     ("Step 2", "Map", "Every mapper reads its split from stdin and writes one record per word.",
      f"<b>{result['pairs']:,}</b> pairs in {result['map_seconds']:.3f} s"),
     ("Step 3", "Shuffle and sort", "All mapper output is sorted by key and merged, so equal words arrive together.",
