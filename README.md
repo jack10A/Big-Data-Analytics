@@ -3,11 +3,26 @@
 **Name:** Jack Ashraf
 **Student ID:** 231006166
 
+**Live app:** https://mapreduce-wordcount.streamlit.app/ — pick the five bundled books or upload your own `.txt` files, watch the map, shuffle and reduce stages run with their counts and timings, and download the reducer's output.
+
+[![The MapReduce word count app](app-screenshot.png)](https://mapreduce-wordcount.streamlit.app/)
+
 A word-count job written the way Hadoop actually runs one: a mapper that reads
 one split from stdin and writes `word<TAB>1`, and a reducer that reads the
 shuffled records already sorted by word and writes `word<TAB>total`. The same
-two files run under Hadoop Streaming and, through a local runner, on a laptop
-with no Hadoop installed.
+two files run under Hadoop Streaming, and through the app or `run_local.py` on a
+laptop with no Hadoop installed.
+
+## Run the app locally
+
+```bash
+pip install -r requirements.txt
+streamlit run streamlit_app.py
+```
+
+The app is a GUI over the same scripts, not a second implementation: it starts
+`hadoop/mapper.py` and `hadoop/reducer.py` as real processes and does the
+shuffle between them.
 
 ## What MapReduce does here
 
@@ -27,12 +42,16 @@ with no Hadoop installed.
 ## Layout
 
 ```
-hadoop/mapper.py      map stage, stdin -> stdout
-hadoop/reducer.py     reduce stage, sorted stdin -> stdout
-run_local.py          runs both scripts as separate processes, does the shuffle
-data/books/           five public-domain books, 3.77 MB total
-results/wordcount.tsv the job's output, 24,251 lines
-results/timings.json  the timings below
+streamlit_app.py        the app: runs the two scripts, shows the stages, offers the output
+hadoop/mapper.py        map stage, stdin -> stdout, one record per word
+hadoop/reducer.py       reduce stage, sorted stdin -> stdout, one line per word
+run_local.py            command-line runner: one mapper per file, sorts, then one reducer
+requirements.txt        what the app needs (streamlit, pandas, plotly)
+.streamlit/config.toml  the app's theme
+app-screenshot.png      the picture above
+data/books/             five public-domain books, 3.77 MB total, the default input
+results/wordcount.tsv   the job's output for those books, 24,251 lines
+results/timings.json    the timings quoted below
 ```
 
 The earlier small exercise is still in the repo, untouched: `mapreduce.py`
@@ -98,7 +117,8 @@ of the time because it touches every byte; reduce is smaller because it touches
 These timings are from the local runner on one machine, not from a cluster. The
 mapper and reducer are the Hadoop Streaming contract, and the command above is
 what runs them on a cluster; the local numbers show the shape of the work (map
-dominates, shuffle and reduce are cheaper), not Hadoop's speed.
+dominates, shuffle and reduce are cheaper), not Hadoop's speed. The app runs on
+the same machine type, so its numbers are of the same kind.
 
 ## Note on the original sample
 
